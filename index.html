@@ -1,0 +1,490 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>3D Daily Scheduler with Gemini AI</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three/examples/js/controls/OrbitControls.js"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <link rel="manifest" href="manifest.json">
+    <meta name="theme-color" content="#00ffff">
+    <style>
+        body {
+            font-family: 'Inter', sans-serif;
+            overflow: hidden; /* Prevent scrolling of the main page */
+        }
+        #task-list-container {
+            max-height: calc(100vh - 300px); /* Adjust based on your layout */
+            overflow-y: auto;
+        }
+        /* Custom scrollbar for a better look */
+        #task-list-container::-webkit-scrollbar {
+            width: 8px;
+        }
+        #task-list-container::-webkit-scrollbar-track {
+            background: #2d3748; /* gray-800 */
+        }
+        #task-list-container::-webkit-scrollbar-thumb {
+            background: #4a5568; /* gray-600 */
+            border-radius: 4px;
+        }
+        #task-list-container::-webkit-scrollbar-thumb:hover {
+            background: #718096; /* gray-500 */
+        }
+        .task-item.completed span {
+            text-decoration: line-through;
+            color: #a0aec0; /* gray-400 */
+        }
+        #notification-banner {
+            transition: transform 0.5s ease-in-out;
+        }
+        /* Styles for the Gemini Modal */
+        #gemini-modal-overlay {
+            transition: opacity 0.3s ease-in-out;
+        }
+        #gemini-modal {
+            transition: transform 0.3s ease-in-out, opacity 0.3s ease-in-out;
+        }
+        .loader {
+            border: 4px solid #f3f3f3; /* Light grey */
+            border-top: 4px solid #06b6d4; /* Cyan */
+            border-radius: 50%;
+            width: 40px;
+            height: 40px;
+            animation: spin 1s linear infinite;
+        }
+        @keyframes spin {
+            0% { transform: rotate(0deg); }
+            100% { transform: rotate(360deg); }
+        }
+    </style>
+</head>
+<body class="bg-gray-900 text-white">
+
+    <!-- 3D Background -->
+    <div id="canvas-container" class="absolute top-0 left-0 w-full h-full z-0"></div>
+
+    <!-- Main Content -->
+    <div class="relative z-10 flex flex-col md:flex-row h-screen p-4 md:p-8 space-y-4 md:space-y-0 md:space-x-8">
+
+        <!-- Left Panel: Scheduler Controls -->
+        <div class="w-full md:w-1/3 bg-black bg-opacity-50 backdrop-blur-md p-6 rounded-2xl shadow-lg border border-gray-700 flex flex-col">
+            <h1 class="text-3xl font-bold mb-6 text-center text-cyan-400">My Day</h1>
+
+            <!-- Task Input Form -->
+            <div class="mb-6">
+                <h2 class="text-xl font-semibold mb-3">Add New Task</h2>
+                <div class="space-y-4">
+                    <input type="text" id="task-text" placeholder="What's your task?" class="w-full p-3 bg-gray-800 border border-gray-600 rounded-lg focus:outline-none focus:ring-2 focus:ring-cyan-500">
+                    <input type="time" id="task-time" class="w-full p-3 bg-gray-800 border border-gray-600 rounded-lg focus:outline-none focus:ring-2 focus:ring-cyan-500">
+                    <button id="add-task-btn" class="w-full bg-cyan-600 hover:bg-cyan-500 text-white font-bold py-3 px-4 rounded-lg transition duration-300 transform hover:scale-105">
+                        Add Task
+                    </button>
+                </div>
+            </div>
+
+            <!-- Task List -->
+            <div class="flex-grow">
+                <h2 class="text-xl font-semibold mb-3">Today's Schedule</h2>
+                <div id="task-list-container" class="space-y-3 pr-2">
+                    <!-- Tasks will be injected here by JavaScript -->
+                </div>
+            </div>
+             <button id="request-permission-btn" class="mt-4 w-full bg-indigo-600 hover:bg-indigo-500 text-white font-bold py-2 px-4 rounded-lg transition duration-300">
+                Enable Notifications
+            </button>
+        </div>
+
+        <!-- Right Panel: 3D Visualization and Clock -->
+        <div class="w-full md:w-2/3 flex flex-col items-center justify-center bg-black bg-opacity-50 backdrop-blur-md p-6 rounded-2xl shadow-lg border border-gray-700">
+             <div id="digital-clock" class="text-6xl md:text-8xl font-mono font-bold text-cyan-300 mb-4"></div>
+             <div id="digital-date" class="text-xl md:text-2xl text-gray-400"></div>
+        </div>
+    </div>
+
+    <!-- Notification Banner -->
+    <div id="notification-banner" class="fixed bottom-0 right-0 m-8 p-6 bg-gray-800 border-2 border-cyan-500 rounded-xl shadow-2xl max-w-sm transform translate-y-[200%]">
+        <h3 id="notification-title" class="text-lg font-bold text-cyan-400">Task Reminder!</h3>
+        <p id="notification-body" class="mt-2 text-gray-300">It's time for your task.</p>
+        <button id="dismiss-notification-btn" class="mt-4 w-full bg-cyan-600 hover:bg-cyan-500 text-white font-bold py-2 px-4 rounded-lg transition duration-300">
+            Dismiss
+        </button>
+    </div>
+
+    <!-- Gemini API Modal -->
+    <div id="gemini-modal-overlay" class="hidden fixed inset-0 bg-black bg-opacity-70 z-40 flex items-center justify-center p-4 opacity-0">
+        <div id="gemini-modal" class="bg-gray-800 border border-gray-600 rounded-2xl shadow-xl p-6 w-full max-w-lg transform scale-95 opacity-0">
+            <div class="flex justify-between items-center mb-4">
+                <h2 class="text-2xl font-bold text-cyan-400">✨ Smart Sub-tasks</h2>
+                <button id="close-gemini-modal-btn" class="text-gray-400 hover:text-white">&times;</button>
+            </div>
+            <div id="gemini-modal-content">
+                <!-- Loader will be shown here -->
+                <div id="gemini-loader" class="flex flex-col items-center justify-center py-8">
+                    <div class="loader"></div>
+                    <p class="mt-4 text-gray-400">Gemini is thinking...</p>
+                </div>
+                <!-- Sub-tasks will be populated here -->
+                <div id="subtask-list" class="hidden space-y-3 max-h-64 overflow-y-auto pr-2"></div>
+                <p id="gemini-error" class="hidden text-red-400 text-center"></p>
+            </div>
+            <div class="mt-6 flex justify-end space-x-4">
+                <button id="cancel-gemini-btn" class="bg-gray-600 hover:bg-gray-500 text-white font-bold py-2 px-4 rounded-lg transition">Cancel</button>
+                <button id="add-subtasks-btn" class="hidden bg-cyan-600 hover:bg-cyan-500 text-white font-bold py-2 px-4 rounded-lg transition">Add Selected</button>
+            </div>
+        </div>
+    </div>
+
+
+    <script>
+        document.addEventListener('DOMContentLoaded', () => {
+            // --- THREE.JS 3D BACKGROUND SETUP ---
+            let scene, camera, renderer, particles;
+            const canvasContainer = document.getElementById('canvas-container');
+
+            function init3D() {
+                scene = new THREE.Scene();
+                camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+                camera.position.z = 50;
+                renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+                renderer.setSize(window.innerWidth, window.innerHeight);
+                renderer.setClearColor(0x000000, 0);
+                canvasContainer.appendChild(renderer.domElement);
+                const particleCount = 5000;
+                const particlesGeometry = new THREE.BufferGeometry();
+                const posArray = new Float32Array(particleCount * 3);
+                for (let i = 0; i < particleCount * 3; i++) {
+                    posArray[i] = (Math.random() - 0.5) * 500;
+                }
+                particlesGeometry.setAttribute('position', new THREE.BufferAttribute(posArray, 3));
+                const particleMaterial = new THREE.PointsMaterial({ size: 0.05, color: 0x00ffff, transparent: true, blending: THREE.AdditiveBlending });
+                particles = new THREE.Points(particlesGeometry, particleMaterial);
+                scene.add(particles);
+                animate();
+            }
+            
+            let mouseX = 0;
+            let mouseY = 0;
+            document.addEventListener('mousemove', (event) => {
+                mouseX = event.clientX;
+                mouseY = event.clientY;
+            });
+
+            function animate() {
+                requestAnimationFrame(animate);
+                particles.rotation.x += 0.0001;
+                particles.rotation.y += 0.0002;
+                if (camera) {
+                    camera.position.x += (mouseX / window.innerWidth * 5 - camera.position.x) * 0.02;
+                    camera.position.y += (-mouseY / window.innerHeight * 5 - camera.position.y) * 0.02;
+                    camera.lookAt(scene.position);
+                }
+                renderer.render(scene, camera);
+            }
+
+            function onWindowResize() {
+                camera.aspect = window.innerWidth / window.innerHeight;
+                camera.updateProjectionMatrix();
+                renderer.setSize(window.innerWidth, window.innerHeight);
+            }
+            window.addEventListener('resize', onWindowResize, false);
+
+            init3D();
+
+
+            // --- SCHEDULER LOGIC ---
+            const taskTextInput = document.getElementById('task-text');
+            const taskTimeInput = document.getElementById('task-time');
+            const addTaskBtn = document.getElementById('add-task-btn');
+            const taskListContainer = document.getElementById('task-list-container');
+            const requestPermissionBtn = document.getElementById('request-permission-btn');
+            const notificationBanner = document.getElementById('notification-banner');
+            const notificationTitle = document.getElementById('notification-title');
+            const notificationBody = document.getElementById('notification-body');
+            const dismissNotificationBtn = document.getElementById('dismiss-notification-btn');
+
+            let tasks = JSON.parse(localStorage.getItem('tasks')) || [];
+
+            const saveTasks = () => localStorage.setItem('tasks', JSON.stringify(tasks));
+
+            const renderTasks = () => {
+                taskListContainer.innerHTML = '';
+                if (tasks.length === 0) {
+                    taskListContainer.innerHTML = '<p class="text-gray-500 text-center">No tasks scheduled yet.</p>';
+                    return;
+                }
+                const sortedTasks = tasks.sort((a, b) => a.time.localeCompare(b.time));
+                sortedTasks.forEach(task => {
+                    const taskElement = document.createElement('div');
+                    taskElement.className = `task-item flex items-center justify-between p-3 bg-gray-800 rounded-lg border border-gray-700 ${task.completed ? 'completed' : ''}`;
+                    taskElement.dataset.id = task.id;
+
+                    taskElement.innerHTML = `
+                        <div class="flex items-center flex-grow">
+                            <input type="checkbox" class="form-checkbox h-5 w-5 bg-gray-700 border-gray-500 text-cyan-500 rounded focus:ring-cyan-500" ${task.completed ? 'checked' : ''}>
+                            <div class="ml-4">
+                                <span class="font-medium">${task.text}</span>
+                                <p class="text-sm text-gray-400">${formatTime(task.time)}</p>
+                            </div>
+                        </div>
+                        <div class="flex items-center space-x-2">
+                             <button class="smart-subtask-btn text-gray-400 hover:text-cyan-400 transition-colors" title="Generate Sub-tasks with AI" data-task-text="${task.text}" data-task-time="${task.time}">
+                                ✨
+                            </button>
+                            <button class="delete-btn text-gray-500 hover:text-red-500 transition-colors">
+                                <svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" /></svg>
+                            </button>
+                        </div>
+                    `;
+                    taskListContainer.appendChild(taskElement);
+                });
+            };
+            
+            const formatTime = (time) => {
+                const [hour, minute] = time.split(':');
+                const hourInt = parseInt(hour, 10);
+                const ampm = hourInt >= 12 ? 'PM' : 'AM';
+                const formattedHour = hourInt % 12 || 12;
+                return `${formattedHour}:${minute} ${ampm}`;
+            };
+
+            addTaskBtn.addEventListener('click', () => {
+                const text = taskTextInput.value.trim();
+                const time = taskTimeInput.value;
+                if (text && time) {
+                    tasks.push({ id: Date.now(), text, time, completed: false });
+                    saveTasks();
+                    renderTasks();
+                    taskTextInput.value = '';
+                    taskTimeInput.value = '';
+                } else {
+                    // Using a custom modal instead of alert() in the future would be better.
+                    // For now, we keep it simple.
+                    console.warn('Please enter both a task and a time.');
+                }
+            });
+
+            taskListContainer.addEventListener('click', (e) => {
+                const taskItem = e.target.closest('.task-item');
+                if (!taskItem) return;
+                const taskId = Number(taskItem.dataset.id);
+
+                if (e.target.type === 'checkbox') {
+                    const task = tasks.find(t => t.id === taskId);
+                    if(task) task.completed = e.target.checked;
+                    saveTasks();
+                    renderTasks();
+                }
+
+                if (e.target.closest('.delete-btn')) {
+                    tasks = tasks.filter(t => t.id !== taskId);
+                    saveTasks();
+                    renderTasks();
+                }
+
+                if (e.target.closest('.smart-subtask-btn')) {
+                    const button = e.target.closest('.smart-subtask-btn');
+                    const taskText = button.dataset.taskText;
+                    const taskTime = button.dataset.taskTime;
+                    openGeminiModal(taskText, taskTime);
+                }
+            });
+
+            // --- NOTIFICATION LOGIC ---
+            const checkReminders = () => {
+                const now = new Date();
+                const currentTime = `${now.getHours().toString().padStart(2, '0')}:${now.getMinutes().toString().padStart(2, '0')}`;
+                tasks.forEach(task => {
+                    if (task.time === currentTime && !task.completed && !task.notified) {
+                        showNotification(task);
+                        task.notified = true;
+                    }
+                });
+            };
+
+            const showNotification = (task) => {
+                notificationTitle.textContent = "Task Reminder!";
+                notificationBody.textContent = `It's time for: ${task.text}`;
+                notificationBanner.style.transform = 'translateY(0)';
+                if (Notification.permission === 'granted') {
+                    new Notification('Task Reminder!', { body: `It's time for: ${task.text}`, icon: 'https://placehold.co/192x192/00ffff/000000?text=🔔' });
+                }
+            };
+            
+            dismissNotificationBtn.addEventListener('click', () => {
+                notificationBanner.style.transform = 'translateY(200%)';
+            });
+
+            requestPermissionBtn.addEventListener('click', () => {
+                Notification.requestPermission().then(permission => {
+                    if (permission === 'granted') {
+                        requestPermissionBtn.textContent = 'Notifications Enabled';
+                        requestPermissionBtn.disabled = true;
+                        requestPermissionBtn.classList.remove('bg-indigo-600', 'hover:bg-indigo-500');
+                        requestPermissionBtn.classList.add('bg-green-600');
+                    }
+                });
+            });
+
+            // --- DIGITAL CLOCK ---
+            const clockElement = document.getElementById('digital-clock');
+            const dateElement = document.getElementById('digital-date');
+
+            function updateClock() {
+                const now = new Date();
+                clockElement.textContent = now.toTimeString().split(' ')[0];
+                dateElement.textContent = now.toLocaleDateString(undefined, { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' });
+            }
+
+            // --- GEMINI API INTEGRATION ---
+            const geminiModalOverlay = document.getElementById('gemini-modal-overlay');
+            const geminiModal = document.getElementById('gemini-modal');
+            const closeGeminiModalBtn = document.getElementById('close-gemini-modal-btn');
+            const cancelGeminiBtn = document.getElementById('cancel-gemini-btn');
+            const addSubtasksBtn = document.getElementById('add-subtasks-btn');
+            const subtaskList = document.getElementById('subtask-list');
+            const geminiLoader = document.getElementById('gemini-loader');
+            const geminiError = document.getElementById('gemini-error');
+            let currentTaskTime = ''; // To store the time of the parent task
+
+            function openGeminiModal(taskText, taskTime) {
+                currentTaskTime = taskTime;
+                geminiModalOverlay.classList.remove('hidden');
+                setTimeout(() => {
+                    geminiModalOverlay.classList.remove('opacity-0');
+                    geminiModal.classList.remove('opacity-0', 'scale-95');
+                }, 10);
+                
+                // Reset modal state
+                geminiLoader.style.display = 'flex';
+                subtaskList.classList.add('hidden');
+                addSubtasksBtn.classList.add('hidden');
+                geminiError.classList.add('hidden');
+                subtaskList.innerHTML = '';
+
+                generateSubtasks(taskText);
+            }
+
+            function closeGeminiModal() {
+                geminiModalOverlay.classList.add('opacity-0');
+                geminiModal.classList.add('opacity-0', 'scale-95');
+                setTimeout(() => {
+                    geminiModalOverlay.classList.add('hidden');
+                }, 300);
+            }
+
+            closeGeminiModalBtn.addEventListener('click', closeGeminiModal);
+            cancelGeminiBtn.addEventListener('click', closeGeminiModal);
+            geminiModalOverlay.addEventListener('click', (e) => {
+                if (e.target === geminiModalOverlay) {
+                    closeGeminiModal();
+                }
+            });
+
+            async function generateSubtasks(taskText) {
+                const apiKey = ""; // Handled by the execution environment
+                const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-05-20:generateContent?key=${apiKey}`;
+                
+                const systemPrompt = "You are a productivity assistant. Your task is to break down a user's request into a list of simple, actionable sub-tasks. Return the sub-tasks as a JSON array of strings. For example, for the task 'Plan a birthday party', you could return: [\"Set a budget\", \"Create a guest list\", \"Choose a venue\", \"Send invitations\", \"Plan the menu\"]. Only return the JSON array.";
+                const userQuery = `Break down this task: "${taskText}"`;
+
+                const payload = {
+                    contents: [{ parts: [{ text: userQuery }] }],
+                    systemInstruction: {
+                        parts: [{ text: systemPrompt }]
+                    },
+                };
+
+                try {
+                    // Using a simple fetch here. For production, add retry logic.
+                    const response = await fetch(apiUrl, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify(payload)
+                    });
+
+                    if (!response.ok) {
+                        throw new Error(`API error: ${response.statusText}`);
+                    }
+
+                    const result = await response.json();
+                    const textResponse = result.candidates?.[0]?.content?.parts?.[0]?.text;
+                    
+                    if (!textResponse) {
+                        throw new Error("Invalid response from API.");
+                    }
+
+                    // Clean the response to ensure it's valid JSON
+                    const cleanedText = textResponse.replace(/```json|```/g, '').trim();
+                    const subtaskArray = JSON.parse(cleanedText);
+                    
+                    populateSubtaskModal(subtaskArray);
+
+                } catch (error) {
+                    console.error("Error calling Gemini API:", error);
+                    geminiLoader.style.display = 'none';
+                    geminiError.textContent = "Sorry, I couldn't generate sub-tasks. Please try again.";
+                    geminiError.classList.remove('hidden');
+                }
+            }
+
+            function populateSubtaskModal(subtasks) {
+                geminiLoader.style.display = 'none';
+                subtaskList.innerHTML = '';
+                if (subtasks.length > 0) {
+                    subtasks.forEach(subtaskText => {
+                        const li = document.createElement('li');
+                        li.className = 'flex items-center p-2 bg-gray-700 rounded-md';
+                        li.innerHTML = `
+                            <input type="checkbox" checked class="form-checkbox h-5 w-5 bg-gray-600 border-gray-500 text-cyan-500 rounded focus:ring-cyan-500">
+                            <label class="ml-3 text-white">${subtaskText}</label>
+                        `;
+                        subtaskList.appendChild(li);
+                    });
+                    subtaskList.classList.remove('hidden');
+                    addSubtasksBtn.classList.remove('hidden');
+                } else {
+                     geminiError.textContent = "No sub-tasks were generated.";
+                     geminiError.classList.remove('hidden');
+                }
+            }
+            
+            addSubtasksBtn.addEventListener('click', () => {
+                const selectedCheckboxes = subtaskList.querySelectorAll('input[type="checkbox"]:checked');
+                selectedCheckboxes.forEach(checkbox => {
+                    const text = checkbox.nextElementSibling.textContent;
+                    const newTask = {
+                        id: Date.now() + Math.random(), // Add random to avoid collision
+                        text: `Sub: ${text}`, // Prefix to identify as a sub-task
+                        time: currentTaskTime, // Use parent task's time
+                        completed: false
+                    };
+                    tasks.push(newTask);
+                });
+                saveTasks();
+                renderTasks();
+                closeGeminiModal();
+            });
+
+            // Initial calls
+            renderTasks();
+            updateClock();
+            setInterval(checkReminders, 1000);
+            setInterval(updateClock, 1000);
+        });
+        if ('serviceWorker' in navigator) {
+    window.addEventListener('load', () => {
+        navigator.serviceWorker.register('/service-worker.js')
+            .then(registration => {
+                console.log('ServiceWorker registration successful with scope: ', registration.scope);
+            })
+            .catch(err => {
+                console.log('ServiceWorker registration failed: ', err);
+            });
+    });
+}
+    </script>
+</body>
+</html>
